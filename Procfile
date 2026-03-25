@@ -1,1 +1,1 @@
-web: python server.py
+web: FLASK_DEBUG=true python server.py

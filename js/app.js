@@ -3,25 +3,21 @@
 // Fetches detection results from server and updates UI/Cesium
 // =======================
 
-const LEAK_PRESSURE_THRESHOLD = 1.0; // fallback if server not used
-const LEAK_FLOW_THRESHOLD = 1.0;
+const LEAK_PRESSURE_THRESHOLD = 0.01; // fallback if server not used
+const LEAK_FLOW_THRESHOLD = 0.10;
+let csvLoaded = false;
 
 // Dynamic backend URL - detects environment automatically
-// For local development: uses localhost
-// For cloud deployment: uses the deployed server URL
 const getBackendUrl = () => {
-  // Check if there's a custom API URL defined (for cloud deployment)
   if (window.API_URL) {
     return window.API_URL;
   }
-  // Check if running on localhost
   const isLocalhost = window.location.hostname === 'localhost' || 
                       window.location.hostname === '127.0.0.1' ||
                       window.location.hostname === '0.0.0.0';
   if (isLocalhost) {
     return 'http://127.0.0.1:5000';
   }
-  // For deployed version, use relative path (same domain)
   return '';
 };
 
@@ -29,6 +25,9 @@ const BACKEND_URL = getBackendUrl();
 const API_ENDPOINT = BACKEND_URL ? `${BACKEND_URL}/api` : '/api';
 const DETECT_ENDPOINT = `${API_ENDPOINT}/detect`;
 const LATEST_ENDPOINT = `${API_ENDPOINT}/latest`;
+const UPLOAD_CSV_ENDPOINT = `${API_ENDPOINT}/upload-csv`;
+const CLEAR_CSV_ENDPOINT = `${API_ENDPOINT}/clear-csv`;
+const STATUS_ENDPOINT = `${API_ENDPOINT}/status`;
 
 console.log('[App] Backend URL:', BACKEND_URL);
 console.log('[App] Detect Endpoint:', DETECT_ENDPOINT);
@@ -38,6 +37,83 @@ let allPipes = [];
 let filteredPipes = [];
 let selectedPipeId = null;
 let pipeFeatures = {};
+
+// CSV Upload Functions
+function initCsvUpload() {
+  const fileInput = document.getElementById('csvFileInput');
+  if (fileInput) {
+    fileInput.addEventListener('change', handleCsvUpload);
+  }
+}
+
+async function handleCsvUpload(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+
+  console.log('[App] Uploading CSV file:', file.name);
+  
+  const formData = new FormData();
+  formData.append('file', file);
+
+  try {
+    const response = await fetch(UPLOAD_CSV_ENDPOINT, {
+      method: 'POST',
+      body: formData
+    });
+
+    const result = await response.json();
+    
+    if (result.success) {
+      console.log('[App] CSV uploaded successfully:', result.data);
+      csvLoaded = true;
+      updateDataSourceUI('CSV');
+      
+      // Refresh data
+      fetchServerDetection();
+      fetchLatestTS();
+    } else {
+      alert('Failed to upload CSV: ' + result.error);
+    }
+  } catch (error) {
+    console.error('[App] CSV upload error:', error);
+    alert('Error uploading CSV file');
+  }
+}
+
+async function clearCsvData() {
+  try {
+    const response = await fetch(CLEAR_CSV_ENDPOINT, {
+      method: 'POST'
+    });
+
+    const result = await response.json();
+    
+    if (result.success) {
+      csvLoaded = false;
+      updateDataSourceUI('ThingSpeak');
+      
+      // Refresh data
+      fetchServerDetection();
+      fetchLatestTS();
+    }
+  } catch (error) {
+    console.error('[App] Clear CSV error:', error);
+  }
+}
+
+function updateDataSourceUI(source) {
+  const dataSourceEl = document.getElementById('dataSource');
+  const clearBtn = document.getElementById('clearCsvBtn');
+  
+  if (dataSourceEl) {
+    dataSourceEl.textContent = source;
+    dataSourceEl.style.color = source === 'CSV' ? '#4CAF50' : '#888';
+  }
+  
+  if (clearBtn) {
+    clearBtn.style.display = source === 'CSV' ? 'inline-block' : 'none';
+  }
+}
 
 // Helper function to calculate leak status client-side (fallback)
 function calculateLeakStatus(pressure, flow) {
@@ -140,11 +216,11 @@ function renderPipeList() {
 }
 
 function updateStats() {
-  const validPipes = allPipes.filter(p => p.pressureDelta !== null && p.flowDelta !== null);
+  const validPipes = allPipes.filter(p => p.pressureIn !== null);
   document.getElementById('totalPipes').textContent = allPipes.length;
   if (validPipes.length > 0) {
-    const avgPressureDelta = validPipes.reduce((s, p) => s + p.pressureDelta, 0) / validPipes.length;
-    document.getElementById('avgPressure').textContent = avgPressureDelta.toFixed(1);
+    const avgPressure = validPipes.reduce((s, p) => s + p.pressureIn, 0) / validPipes.length;
+    document.getElementById('avgPressure').textContent = avgPressure.toFixed(2);
   }
   const leaks = allPipes.filter(p => p.leakStatus === 'leak').length;
   const leakEl = document.getElementById('leakCount');
@@ -172,7 +248,7 @@ function selectPipe(pipeId) {
   }
 }
 
-// Helper: same logic as client-side before — extract digits and map to 'fieldN'
+// Helper: extract digits and map to 'fieldN'
 function fieldKeyFromId(fieldId) {
   if (!fieldId) return null;
   const m = String(fieldId).match(/(\d+)/);
@@ -180,7 +256,7 @@ function fieldKeyFromId(fieldId) {
   return 'field' + m[1];
 }
 
-// POST pipes to server for detection; server returns pressures, flows and leakStatus
+// POST pipes to server for detection
 async function fetchServerDetection() {
   try {
     if (allPipes.length === 0) {
@@ -195,7 +271,7 @@ async function fetchServerDetection() {
       fFieldIn: p.fFieldIn,
       fFieldOut: p.fFieldOut,
       burialDepth: p.burialDepth,
-      soilDensity: p.soilDensity
+      DensityOfEarth: p.DensityOfEarth
     }));
 
     console.log(`[fetchServerDetection] Sending ${allPipes.length} pipes to ${DETECT_ENDPOINT}`);
@@ -219,7 +295,6 @@ async function fetchServerDetection() {
       data = await resp.json();
     } catch (parseErr) {
       console.error('[fetchServerDetection] Failed to parse JSON response', parseErr);
-      console.debug('[fetchServerDetection] Response text:', await resp.text());
       return;
     }
 
@@ -228,8 +303,7 @@ async function fetchServerDetection() {
       return;
     }
 
-    // update local allPipes by pipeId
-    let updatedCount = 0;
+    // Update local allPipes by pipeId
     for (const p of data.pipes) {
       const target = allPipes.find(x => x.pipeId === p.pipeId);
       if (target) {
@@ -241,26 +315,20 @@ async function fetchServerDetection() {
         target.flowDelta = (p.flowDelta === null) ? null : Number(p.flowDelta);
         target.leakStatus = p.leakStatus || 'normal';
         target.leakAreaMm2 = (p.leakAreaMm2 === null) ? null : Number(p.leakAreaMm2);
-        updatedCount++;
       }
     }
 
-    console.log(`[fetchServerDetection] Updated ${updatedCount}/${allPipes.length} pipes`);
+    console.log(`[fetchServerDetection] Updated pipes`);
     
     filterPipes();
     updateStats();
     updateTimestamp();
   } catch (e) {
-    console.error('[fetchServerDetection] Error:', {
-      message: e.message,
-      stack: e.stack,
-      endpoint: DETECT_ENDPOINT
-    });
+    console.error('[fetchServerDetection] Error:', e);
   }
 }
 
-
-// Fetch latest ThingSpeak data directly (fallback) and update pipes via updatePipeData
+// Fetch latest ThingSpeak data directly
 async function fetchLatestTS() {
   try {
     console.log(`[fetchLatestTS] Fetching from ${LATEST_ENDPOINT}`);
@@ -280,7 +348,6 @@ async function fetchLatestTS() {
       latest = await resp.json();
     } catch (parseErr) {
       console.error('[fetchLatestTS] Failed to parse JSON response', parseErr);
-      console.debug('[fetchLatestTS] Response text:', await resp.text());
       return;
     }
 
@@ -289,41 +356,40 @@ async function fetchLatestTS() {
       return;
     }
 
-    console.log('[fetchLatestTS] Received ThingSpeak data with keys:', Object.keys(latest).join(', '));
+    console.log('[fetchLatestTS] Received data with keys:', Object.keys(latest).join(', '));
     
-    // server returns the raw latest ThingSpeak JSON; use updatePipeData to map fields
     updatePipeData(latest);
   } catch (e) {
-    console.error('[fetchLatestTS] Error:', {
-      message: e.message,
-      stack: e.stack,
-      endpoint: LATEST_ENDPOINT
-    });
+    console.error('[fetchLatestTS] Error:', e);
   }
 }
 
 window.addEventListener('load', async () => {
-  // Cesium initialization is kept in the same shape as before
+  // Initialize CSV upload
+  initCsvUpload();
+  
+  // Cesium initialization
   Cesium.Ion.defaultAccessToken = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJqdGkiOiIxYzg3MjkzNy1hN2ZiLTQ1NDktYTZmZS0wMDZhNTg0MDE3NDQiLCJpZCI6MjkwNTA4LCJpYXQiOjE3NjczODM0MzB9.uiMKbic_hC7EnSfVJD1t0cMg7qjVDmlBgTTiiCvKQDk";
 
   const viewer = new Cesium.Viewer('cesiumContainer', { animation: false, timeline: false, baseLayerPicker: false, imageryProvider: false, infoBox: false });
   window.viewer = viewer;
 
   const ALLOWED_IFC_PROPERTIES = [
-    'textwaterpressuresensoridout','textoutflowsensorid','textassociatedPressureSensorID','textassociatedFlowSensorID','textInstallationType','dimensionsburieddepth','textwaterpressuresensoridin','textPipeID','textPipeMaterial','textinflowsensorid','textsoildensity'
+    'textwaterpressuresensoridout','textoutflowsensorid','textassociatedPressureSensorID','textassociatedFlowSensorID','textInstallationType','dimensionsburieddepth','textwaterpressuresensoridin','textPipeID','textPipeMaterial','textinflowsensorid','textDensityOfEarth','DensityOfEarth'
   ];
 
-  // minimal infoBox overlay code preserved (omitted here for brevity in example)
+  // InfoBox overlay
   const infoBoxOverlay = document.createElement('div');
   infoBoxOverlay.id = 'infoBoxOverlay';
-  infoBoxOverlay.style.cssText = 'position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.6); z-index: 9998; display: none;';
   document.body.appendChild(infoBoxOverlay);
   const infoBoxPanel = document.createElement('div');
   infoBoxPanel.id = 'infoBoxPanel';
-  infoBoxPanel.style.cssText = 'position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 420px; max-height: 75vh; background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%); border-radius: 16px; box-shadow: 0 12px 50px rgba(0,0,0,0.7); z-index: 9999; font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif; overflow: hidden; display: none;';
   document.body.appendChild(infoBoxPanel);
 
-  function closeIFCDetails() { document.getElementById('infoBoxPanel').style.display = 'none'; document.getElementById('infoBoxOverlay').style.display = 'none'; }
+  function closeIFCDetails() { 
+    document.getElementById('infoBoxPanel').style.display = 'none'; 
+    document.getElementById('infoBoxOverlay').style.display = 'none'; 
+  }
 
   function showIFCDetails(feature) {
     if (!feature || typeof feature.getPropertyIds !== 'function') return;
@@ -341,14 +407,23 @@ window.addEventListener('load', async () => {
     }
 
     const panel = document.getElementById('infoBoxPanel');
+    const overlay = document.getElementById('infoBoxOverlay');
+
+    // Re-use existing elements (CSS handles display), just clear content and add listener
+    panel.innerHTML = '';
+    overlay.innerHTML = '';
+    
+    // Remove old listeners safely
+    overlay.replaceWith(overlay.cloneNode(false));
+    panel.replaceWith(panel.cloneNode(false));
 
     if (Object.keys(filteredProps).length === 0) {
-      panel.innerHTML = `
-        <div style="background: linear-gradient(90deg, #0f3460 0%, #533483 100%); padding: 15px 20px; display: flex; justify-content: space-between; align-items: center;">
-          <span style="color: white; font-weight: 600; font-size: 16px;">PIPE DETAILS</span>
-          <span onclick="closeIFCDetails()" style="cursor: pointer; color: white; font-size: 24px; line-height: 1;">&times;</span>
+      newPanel.innerHTML = `
+        <div>
+          <span>PIPE DETAILS</span>
+          <span onclick="closeIFCDetails()" style="cursor: pointer;">&times;</span>
         </div>
-        <div style="padding: 40px; color: #888; text-align: center;">
+        <div class="empty-details">
           No details available
         </div>
       `;
@@ -363,34 +438,39 @@ window.addEventListener('load', async () => {
           .toUpperCase();
 
         return `
-          <div style="padding: 14px 20px; border-bottom: 1px solid rgba(255,255,255,0.1); display: flex; justify-content: space-between; align-items: center;">
-            <span style="color: #aaa; font-size: 12px; font-weight: 500;">${displayKey}</span>
-            <span style="color: white; font-size: 13px; font-weight: 500; text-align: right; max-width: 220px; word-break: break-word; margin-left: 20px;">${value}</span>
+          <div class="info-row">
+            <span class="info-label">${displayKey}</span>
+            <span class="info-value">${value}</span>
           </div>
         `;
       }).join('');
 
-      panel.innerHTML = `
-        <div style="background: linear-gradient(90deg, #0f3460 0%, #533483 100%); padding: 15px 20px; display: flex; justify-content: space-between; align-items: center;">
-          <span style="color: white; font-weight: 600; font-size: 16px;">PIPE DETAILS</span>
-          <span onclick="closeIFCDetails()" style="cursor: pointer; color: white; font-size: 24px; line-height: 1;">&times;</span>
+      newPanel.innerHTML = `
+        <div>
+          <span>PIPE DETAILS</span>
+          <span onclick="closeIFCDetails()" style="cursor: pointer;">&times;</span>
         </div>
-        <div style="max-height: calc(75vh - 60px); overflow-y: auto;">
-          ${rows}
-        </div>
+        <div>${rows}</div>
       `;
     }
 
+    // Add backdrop click to close
+    newOverlay.addEventListener('click', (e) => {
+      if (e.target === newOverlay) closeIFCDetails();
+    });
+
     panel.style.display = 'block';
-    infoBoxOverlay.style.display = 'block';
+    overlay.style.display = 'block';
   }
 
-  // Make functions globally accessible
   window.closeIFCDetails = closeIFCDetails;
   window.showIFCDetails = showIFCDetails;
 
+  // Use OpenStreetMap as the base map
   viewer.imageryLayers.addImageryProvider(new Cesium.OpenStreetMapImageryProvider({ url: 'https://tile.openstreetmap.org/' }));
-  viewer.scene.globe.show = true; viewer.scene.skyBox.show = false; viewer.scene.backgroundColor = Cesium.Color.BLACK;
+  viewer.scene.globe.show = true; 
+  viewer.scene.skyBox.show = false; 
+  viewer.scene.backgroundColor = Cesium.Color.BLACK;
 
   const tileset = await Cesium.Cesium3DTileset.fromIonAssetId(4356579);
   viewer.scene.primitives.add(tileset);
@@ -398,7 +478,8 @@ window.addEventListener('load', async () => {
 
   const SENSOR_CACHE = {};
   tileset.tileVisible.addEventListener(tile => {
-    const content = tile.content; if (!content || !content.featuresLength) return;
+    const content = tile.content; 
+    if (!content || !content.featuresLength) return;
     for (let i = 0; i < content.featuresLength; i++) {
       const f = content.getFeature(i);
       const sensorId = getProp(f, 'textSensorID');
@@ -406,8 +487,15 @@ window.addEventListener('load', async () => {
     }
   });
 
-  function getProp(feature, name) { if (!feature || typeof feature.getProperty !== 'function') return undefined; return feature.getProperty(name); }
-  function findSensorFeature(sensorId) { if (!sensorId) return null; return SENSOR_CACHE[sensorId] || null; }
+  function getProp(feature, name) { 
+    if (!feature || typeof feature.getProperty !== 'function') return undefined; 
+    return feature.getProperty(name); 
+  }
+  
+  function findSensorFeature(sensorId) { 
+    if (!sensorId) return null; 
+    return SENSOR_CACHE[sensorId] || null; 
+  }
 
   function getTSValueFromIFCField(fieldId, latestTSData) {
     if (!fieldId || !latestTSData) return null;
@@ -420,73 +508,78 @@ window.addEventListener('load', async () => {
     return Number.isFinite(num) ? num : null;
   }
 
-  // Update pipes from a ThingSpeak/latestTS data object and compute leak status
   function updatePipeData(latestTSData) {
     if (!latestTSData) return;
     console.debug('updatePipeData: latest keys', Object.keys(latestTSData || {}));
     for (const pipe of allPipes) {
-      const pressure = getTSValueFromIFCField(pipe.pField, latestTSData);
-      const flow = getTSValueFromIFCField(pipe.fField, latestTSData);
-      pipe.pressure = pressure;
-      pipe.flow = flow;
-      // Compute leak status client-side (fallback) using existing thresholds
-      pipe.leakStatus = calculateLeakStatus(pressure, flow);
-      if (pressure === null || flow === null) {
-        console.debug('updatePipeData: missing values for', pipe.pipeId, { pField: pipe.pField, fField: pipe.fField, pressure, flow });
-      }
+      const pressureIn = getTSValueFromIFCField(pipe.pFieldIn, latestTSData);
+      const pressureOut = getTSValueFromIFCField(pipe.pFieldOut, latestTSData);
+      const flowIn = getTSValueFromIFCField(pipe.fFieldIn, latestTSData);
+      const flowOut = getTSValueFromIFCField(pipe.fFieldOut, latestTSData);
+      
+      pipe.pressureIn = pressureIn;
+      pipe.pressureOut = pressureOut;
+      pipe.flowIn = flowIn;
+      pipe.flowOut = flowOut;
+      
+      pipe.pressureDelta = (pressureIn !== null && pressureOut !== null) ? pressureIn - pressureOut : null;
+      pipe.flowDelta = (flowIn !== null && flowOut !== null) ? flowIn - flowOut : null;
+      
+      const leakStatus = (pipe.pressureDelta !== null && pipe.pressureDelta > LEAK_PRESSURE_THRESHOLD) || 
+                         (pipe.flowDelta !== null && pipe.flowDelta > LEAK_FLOW_THRESHOLD) ? 'leak' : 
+                         (pipe.pressureDelta === null || pipe.flowDelta === null ? 'unknown' : 'normal');
+      pipe.leakStatus = leakStatus;
     }
-    // Refresh filtered list, stats and timestamp
     filterPipes();
     updateStats();
     updateTimestamp();
   }
 
   function collectPipes() {
-    allPipes = []; pipeFeatures = {};
-    const tiles = tileset._selectedTiles; if (!tiles) return;
+    allPipes = []; 
+    pipeFeatures = {};
+    const tiles = tileset._selectedTiles; 
+    if (!tiles) return;
     let skippedCount = 0;
     for (const tile of tiles) {
-      const c = tile.content; if (!c || !c.featuresLength) continue;
+      const c = tile.content; 
+      if (!c || !c.featuresLength) continue;
       for (let i = 0; i < c.featuresLength; i++) {
         const f = c.getFeature(i);
         const pipeId = getProp(f, 'textPipeID');
         if (pipeId) {
-          // Collect IN sensors
           const pSensorIdIn = getProp(f, 'textwaterpressuresensoridin');
           const fSensorIdIn = getProp(f, 'textinflowsensorid');
-          // Collect OUT sensors
           const pSensorIdOut = getProp(f, 'textwaterpressuresensoridout');
           const fSensorIdOut = getProp(f, 'textoutflowsensorid');
           
-          // Only include pipes with BOTH in AND out pressure sensors
           if (!pSensorIdIn || !pSensorIdOut) {
-            console.log(`[collectPipes] Skipping ${pipeId}: missing pressure sensor (in: ${pSensorIdIn}, out: ${pSensorIdOut})`);
+            console.log(`[collectPipes] Skipping ${pipeId}: missing pressure sensor`);
             skippedCount++;
             continue;
           }
           
-          // Find sensor features
           const pSensorIn = findSensorFeature(pSensorIdIn);
           const fSensorIn = findSensorFeature(fSensorIdIn);
           const pSensorOut = findSensorFeature(pSensorIdOut);
           const fSensorOut = findSensorFeature(fSensorIdOut);
           
-          // Extract ThingSpeak field IDs
           const pFieldIn = getProp(pSensorIn, 'textfieldid');
           const fFieldIn = getProp(fSensorIn, 'textfieldid');
           const pFieldOut = getProp(pSensorOut, 'textfieldid');
           const fFieldOut = getProp(fSensorOut, 'textfieldid');
           
-          // Extract burial depth and soil density from IFC
           const burialDepth = getProp(f, 'dimensionsburieddepth');
-          const soilDensity = getProp(f, 'textsoildensity');
+          const DensityOfEarth = getProp(f, 'textDensityOfEarth');
+          
+          console.log(`[collectPipes] Pipe ${pipeId}: DensityOfEarth = ${DensityOfEarth}, burialDepth = ${burialDepth}`);
           
           pipeFeatures[pipeId] = f;
           allPipes.push({ 
             pipeId, 
             pSensorIdIn, fSensorIdIn, pSensorIdOut, fSensorIdOut,
             pFieldIn, fFieldIn, pFieldOut, fFieldOut,
-            burialDepth, soilDensity,
+            burialDepth, DensityOfEarth,
             pressureIn: null, flowIn: null, pressureOut: null, flowOut: null,
             pressureDelta: null, flowDelta: null,
             leakStatus: 'normal', leakAreaMm2: null
@@ -494,33 +587,42 @@ window.addEventListener('load', async () => {
         }
       }
     }
-    filteredPipes = [...allPipes]; updateStats(); renderPipeList(); console.log(`[collectPipes] Collected ${allPipes.length} pipes (skipped ${skippedCount} without both in/out sensors)`);
+    filteredPipes = [...allPipes]; 
+    updateStats(); 
+    renderPipeList(); 
+    console.log(`[collectPipes] Collected ${allPipes.length} pipes (skipped ${skippedCount})`);
   }
 
   setTimeout(() => {
     collectPipes();
-    // initial server detection and then periodic
     fetchServerDetection();
     fetchLatestTS();
     setInterval(fetchServerDetection, 10000);
     setInterval(fetchLatestTS, 10000);
   }, 2000);
 
-  // Hover tooltip and click handlers
+  // Hover tooltip
   const hoverDiv = document.createElement('div');
   hoverDiv.style.cssText = 'position:absolute;background:rgba(0,0,0,0.9);color:white;padding:10px 14px;border-radius:8px;font-size:13px;pointer-events:none;display:none;z-index:1000;box-shadow:0 4px 15px rgba(0,0,0,0.4);border:1px solid rgba(0,217,255,0.3);';
   document.body.appendChild(hoverDiv);
 
-  let selectedFeature = null; let originalColor = null; window.selectedFeature = selectedFeature; window.originalColor = originalColor;
+  let selectedFeature = null; 
+  let originalColor = null; 
+  window.selectedFeature = selectedFeature; 
+  window.originalColor = originalColor;
   const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
 
   handler.setInputAction((movement) => {
     const picked = viewer.scene.pick(movement.position);
     if (!Cesium.defined(picked) || !picked.getProperty) return;
-    const pipeId = getProp(picked, 'textPipeID'); if (!pipeId) return;
+    const pipeId = getProp(picked, 'textPipeID'); 
+    if (!pipeId) return;
     if (selectedFeature && originalColor) selectedFeature.color = originalColor.clone();
-    selectedFeature = picked; originalColor = picked.color.clone(); picked.color = Cesium.Color.DARKBLUE.withAlpha(0.9);
-    window.selectedFeature = selectedFeature; window.originalColor = originalColor;
+    selectedFeature = picked; 
+    originalColor = picked.color.clone(); 
+    picked.color = Cesium.Color.DARKBLUE.withAlpha(0.9);
+    window.selectedFeature = selectedFeature; 
+    window.originalColor = originalColor;
     selectPipe(pipeId);
     showIFCDetails(picked);
   }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
@@ -528,17 +630,18 @@ window.addEventListener('load', async () => {
   handler.setInputAction((movement) => {
     const picked = viewer.scene.pick(movement.endPosition);
     if (!Cesium.defined(picked) || !picked.getProperty) { hoverDiv.style.display = 'none'; return; }
-    const pipeId = getProp(picked, 'textPipeID'); if (!pipeId) { hoverDiv.style.display = 'none'; return; }
+    const pipeId = getProp(picked, 'textPipeID'); 
+    if (!pipeId) { hoverDiv.style.display = 'none'; return; }
     
-    // Get cached values from allPipes
     const pipeObj = allPipes.find(x => x.pipeId === pipeId);
     if (!pipeObj) { hoverDiv.style.display = 'none'; return; }
     
     const pressureDelta = pipeObj.pressureDelta ?? null;
     const flowDelta = pipeObj.flowDelta ?? null;
     
-    // Calculate leak status based on delta thresholds
-    const leakStatus = (pressureDelta !== null && pressureDelta > LEAK_PRESSURE_THRESHOLD) || (flowDelta !== null && flowDelta > LEAK_FLOW_THRESHOLD) ? 'leak' : (pressureDelta === null || flowDelta === null ? 'unknown' : 'normal');
+    const leakStatus = (pressureDelta !== null && pressureDelta > LEAK_PRESSURE_THRESHOLD) || 
+                       (flowDelta !== null && flowDelta > LEAK_FLOW_THRESHOLD) ? 'leak' : 
+                       (pressureDelta === null || flowDelta === null ? 'unknown' : 'normal');
     const leakColor = leakStatus === 'leak' ? '#ff4757' : (leakStatus === 'unknown' ? '#888' : '#4CAF50');
     const leakText = leakStatus === 'leak' ? '⚠ LEAK DETECTED' : (leakStatus === 'unknown' ? 'Status Unknown' : '✓ Normal');
     
@@ -559,8 +662,11 @@ window.addEventListener('load', async () => {
         <div style="color:${leakColor};font-weight:600;font-size:12px">${leakText}</div>
       </div>
     `;
-    hoverDiv.style.left = movement.endPosition.x + 15 + 'px'; hoverDiv.style.top = movement.endPosition.y + 15 + 'px'; hoverDiv.style.display = 'block';
+    hoverDiv.style.left = movement.endPosition.x + 15 + 'px'; 
+    hoverDiv.style.top = movement.endPosition.y + 15 + 'px'; 
+    hoverDiv.style.display = 'block';
   }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
 
   console.log('Dashboard initialized successfully');
 });
+

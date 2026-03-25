@@ -14,9 +14,8 @@
     Example: window.API_URL = 'https://your-backend.onrender.com';
     Leave empty for local development (127.0.0.1:5000)
   -->
-  <script>
-    // Set your deployed backend URL here for mobile access
-    window.API_URL = 'https://underground-pipeline-leak-detection-and.onrender.com';
+<script>
+    window.API_URL = '';  // Force local: http://127.0.0.1:5000
   </script>
 </head>
 
@@ -30,6 +29,20 @@
     <span class="toggle-icon">▼</span>
   </div>
   <div id="dashboardContent">
+    
+    <!-- CSV Upload Section -->
+    <div class="upload-container">
+      <div class="upload-info" id="dataSourceInfo">
+        <span class="source-label">Data Source:</span>
+        <span class="source-value" id="dataSource">ThingSpeak</span>
+      </div>
+      <label class="upload-btn">
+        <span>📁 Upload CSV</span>
+        <input type="file" id="csvFileInput" accept=".csv" style="display: none;">
+      </label>
+      <button class="clear-btn" id="clearCsvBtn" onclick="clearCsvData()" style="display: none;">Clear CSV</button>
+    </div>
+
     <!-- Stats -->
     <div class="stats-container">
       <div class="stat-card">
@@ -83,3 +96,4 @@
 <script src="js/app.js" defer></script>
 </body>
 </html>
+
