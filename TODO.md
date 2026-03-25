@@ -1,13 +1,1 @@
-# TODO: Fix IFC Details Panel Scrolling & Truncation
-
-**Approved Plan Implementation Steps:**
-
-1. ~~✅ Understand files (js/app.js, css/styles.css analyzed)~~
-2. ~~✅ Add comprehensive responsive styles for `#infoBoxPanel`, content, rows in `css/styles.css`~~
-3. ~~✅ Minor enhancements to `showIFCDetails()` in `js/app.js` (backdrop close, class application)~~
-4. Test: Run server (`python server.py`), open http://localhost:5000, click pipe → verify full scrollable details + backdrop close work
-5. attempt_completion if successful
-
-**Current Progress:** Ready for testing (step 4)!
-
-
+# Fix Dark Overlay on Cesium Viewer\n\n## Plan Steps\n\n### 1. [ ] Create TODO.md (IN PROGRESS)\n- Track progress of overlay fix\n\n### 2. [ ] Update CSS: Hide overlay by default\n- cesium_Blackbox/css/styles.css\n- Add `display: none !important;` to #infoBoxOverlay/#infoBoxPanel\n- Add fade transitions\n\n### 3. [ ] Update JS: Fix overlay logic\n- cesium_Blackbox/js/app.js\n- Init overlay hidden\n- Fix showIFCDetails() cloning/event listeners\n- Enhance closeIFCDetails() + add ESC key support\n\n### 4. [ ] ✅ Complete & Test\n- Reload app → Clear Cesium view\n- Click model → Modal shows/closes properly\n- No persistent dark overlay\n\n**Status:** Starting fixes...

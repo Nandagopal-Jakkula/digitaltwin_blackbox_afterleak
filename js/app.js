@@ -381,18 +381,28 @@ window.addEventListener('load', async () => {
   // InfoBox overlay
   const infoBoxOverlay = document.createElement('div');
   infoBoxOverlay.id = 'infoBoxOverlay';
+  infoBoxOverlay.style.display = 'none';
   document.body.appendChild(infoBoxOverlay);
+  
   const infoBoxPanel = document.createElement('div');
   infoBoxPanel.id = 'infoBoxPanel';
+  infoBoxPanel.style.display = 'none';
   document.body.appendChild(infoBoxPanel);
 
   function closeIFCDetails() { 
-    document.getElementById('infoBoxPanel').style.display = 'none'; 
-    document.getElementById('infoBoxOverlay').style.display = 'none'; 
+    const panel = document.getElementById('infoBoxPanel');
+    const overlay = document.getElementById('infoBoxOverlay');
+    panel.style.display = 'none';
+    panel.style.opacity = '0';
+    panel.style.transform = 'translate(-50%, -50%) scale(0.8)';
+    overlay.style.display = 'none';
+    overlay.style.opacity = '0';
   }
 
   function showIFCDetails(feature) {
     if (!feature || typeof feature.getPropertyIds !== 'function') return;
+    const pipeId = getProp(feature, 'textPipeID');
+    if (!pipeId) return;
 
     const propertyIds = feature.getPropertyIds();
     const filteredProps = {};
@@ -409,13 +419,8 @@ window.addEventListener('load', async () => {
     const panel = document.getElementById('infoBoxPanel');
     const overlay = document.getElementById('infoBoxOverlay');
 
-    // Re-use existing elements (CSS handles display), just clear content and add listener
+    // Clear content
     panel.innerHTML = '';
-    overlay.innerHTML = '';
-    
-    // Remove old listeners safely
-    overlay.replaceWith(overlay.cloneNode(false));
-    panel.replaceWith(panel.cloneNode(false));
 
     if (Object.keys(filteredProps).length === 0) {
       newPanel.innerHTML = `
@@ -466,8 +471,18 @@ window.addEventListener('load', async () => {
   window.closeIFCDetails = closeIFCDetails;
   window.showIFCDetails = showIFCDetails;
 
-  // Use OpenStreetMap as the base map
-  viewer.imageryLayers.addImageryProvider(new Cesium.OpenStreetMapImageryProvider({ url: 'https://tile.openstreetmap.org/' }));
+  // ESC key to close
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      closeIFCDetails();
+    }
+  });
+
+// Use reliable OSM base map
+  viewer.imageryLayers.addImageryProvider(new Cesium.OpenStreetMapImageryProvider({
+    url: 'https://a.tile.openstreetmap.org/',
+    credit: '© OpenStreetMap contributors'
+  }));
   viewer.scene.globe.show = true; 
   viewer.scene.skyBox.show = false; 
   viewer.scene.backgroundColor = Cesium.Color.BLACK;

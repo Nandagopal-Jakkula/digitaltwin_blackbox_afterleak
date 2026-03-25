@@ -163,11 +163,13 @@ html, body, #cesiumContainer {
   height: 100vh !important;
   background: rgba(0,0,0,0.7) !important;
   z-index: 9998 !important;
-  display: flex !important;
+  display: none !important;
   align-items: center !important;
   justify-content: center !important;
   padding: 20px !important;
   box-sizing: border-box !important;
+  opacity: 0 !important;
+  transition: opacity 0.3s ease-in-out !important;
 }
 
 #infoBoxPanel {
@@ -185,8 +187,11 @@ html, body, #cesiumContainer {
   z-index: 9999 !important;
   font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif !important;
   overflow: hidden !important;
-  display: flex !important;
+  display: none !important;
   flex-direction: column !important;
+  opacity: 0 !important;
+  transform: translate(-50%, -50%) scale(0.8) !important;
+  transition: all 0.3s ease-in-out !important;
 }
 
 #infoBoxPanel > div:first-child {
@@ -287,12 +292,14 @@ html, body, #cesiumContainer {
 
 /* Mobile */
 @media (max-width: 600px) {
-  #infoBoxOverlay { padding: 10px !important; }
-  #infoBoxPanel {
+#infoBoxOverlay { padding: 10px !important; opacity: 1 !important; }
+#infoBoxPanel {
     min-width: 340px !important;
     width: 95vw !important;
     max-height: 85vh !important;
     border-radius: 12px !important;
+    opacity: 1 !important;
+    transform: translate(-50%, -50%) scale(1) !important;
   }
   #infoBoxPanel > div:first-child { padding: 16px 20px !important; }
   #infoBoxPanel > div:first-child span:first-child { font-size: 16px !important; }
